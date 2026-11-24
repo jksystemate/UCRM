@@ -182,6 +182,8 @@ export const api = {
     inspectPbix: (data) => request('/finance/pbix/inspect', { method: 'POST', body: JSON.stringify(data) }),
     activatePbix: (id, confirmOlder = false) => request(`/finance/pbix/${id}/activate`, { method: 'POST', body: JSON.stringify({ confirm_older: confirmOlder }) }),
     deletePbix: (id) => request(`/finance/pbix/${id}`, { method: 'DELETE' }),
+    getFinanceCfo: () => request('/finance/cfo'),
+    sendFinanceCfo: (data) => request('/finance/cfo', { method: 'POST', body: JSON.stringify(data) }),
     askFinance: (question, history = []) => request('/finance/ask', { method: 'POST', body: JSON.stringify({ question, history }) }),
     getGoals: (params = {}) => {
         const qs = new URLSearchParams(params).toString();

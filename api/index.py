@@ -2952,6 +2952,10 @@ class handler(BaseHTTPRequestHandler):
         return {"has_budget": cmp_["has_budget"], "id": bal["id"], "month": cmp_["month"], "ebitda": eb["actual"], "ebitda_budget": eb["budget"],
                 "analyzed": bool(a), "focus": len(a.get("focus") or []), "critical": sum(1 for f in a.get("focus") or [] if f.get("severity") == "kritisk")}
 
+    def _fin_cfo(self, db):
+        uid = self._followup_settings(db)["role_users"].get("CFO")
+        return db.execute("SELECT id, name, email FROM users WHERE id = %s", (uid,)).fetchone() if uid else None
+
     def _fin_analyze(self, db, bal, cmp_):
         """AI gennemgår afvigelser, mærkelige poster og balancen og foreslår fokuspunkter og spørgsmål til CFO."""
         big = sorted([a for a in cmp_["accounts"] if abs(a["dev"]) >= 25000 or (not a["budgeted"] and abs(a["actual"]) >= 10000)],
@@ -3234,6 +3238,47 @@ class handler(BaseHTTPRequestHandler):
         sub = parts[4] if len(parts) > 4 else None
         if res == "summary" and method == "GET":
             self._json_response(self._fin_summary(db))
+        elif res == "cfo" and method == "GET":
+            u = self._fin_cfo(db)
+            self._json_response({"name": u["name"] if u else None, "slack": bool(os.environ.get("SLACK_BOT_TOKEN")) and bool(u and u["email"])})
+        elif res == "cfo" and method == "POST":
+            # CEO'en har selv valgt punkter og spørgsmål og rettet teksten. Sendes kun, når send er sat (klik på Send i Slack)
+            u = self._fin_cfo(db)
+            if not u:
+                self._error(400, "Vælg hvem der er CFO under Opgaver"); return True
+            text = (body.get("text") or "").strip()
+            if not text:
+                self._error(400, "Beskeden er tom"); return True
+            link = None
+            rid_new = None
+            if body.get("with_link"):
+                import secrets
+                facts = [x for x in (body.get("facts") or []) if str(x).strip()][:20]
+                qs = [str(x).strip() for x in (body.get("questions") or []) if str(x).strip()][:12] or ["Hvad er din forklaring på punkterne?"]
+                r = db.execute("""INSERT INTO report_rounds (area, respondent_user_id, respondent_name, token, due_date, status, message)
+                                  VALUES ('oekonomi', %s, %s, %s, %s, 'open', %s) RETURNING id, token""",
+                               (u["id"], u["name"], secrets.token_urlsafe(24), (date.today() + timedelta(days=3)).isoformat(), text)).fetchone()
+                db.execute("""INSERT INTO report_items (round_id, kind, title, context, sort_order) VALUES (%s, 'topic', %s, %s, 0)""",
+                           (r["id"], (body.get("title") or "Spørgsmål om økonomien")[:200],
+                            json.dumps({"facts": facts, "why": "", "ask_status": False, "source_kind": "finance",
+                                        "questions": [{"text": q, "answer_type": "text", "options": []} for q in qs]})))
+                rid_new = r["id"]
+                base = f"https://{self.headers.get('X-Forwarded-Host') or self.headers.get('Host')}"
+                link = f"{base}/r/{r['token']}"
+                text += f"\n\nDu kan svare her: {link}"
+            sent = False
+            if body.get("send"):
+                if not os.environ.get("SLACK_BOT_TOKEN") or not u["email"]:
+                    db.rollback(); self._error(400, "Slack er ikke sat op, eller CFO'en har ingen e-mail i Brugere"); return True
+                try:
+                    self._slack_dm(u["email"], text)
+                except Exception as e:
+                    db.rollback(); self._error(502, f"Slack fejlede: {e}"); return True
+                sent = True
+                if rid_new:
+                    db.execute("UPDATE report_rounds SET sent_at = CURRENT_TIMESTAMP WHERE id = %s", (rid_new,))
+            db.commit()
+            self._json_response({"sent": sent, "round_id": rid_new, "link": link, "text": text, "name": u["name"]})
         elif res == "ask" and method == "POST":
             q = (body.get("question") or "").strip()
             if not q:

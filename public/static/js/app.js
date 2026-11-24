@@ -1,4 +1,4 @@
-import { api } from './api.js?v=60';
+import { api } from './api.js?v=61';
 
 // ─── Constants ───
 const CATEGORY_LABELS = { opkald:'Opkald', tilbud:'Tilbud', moede:'Møde', opfølgning:'Opfølgning', demo:'Demo', kontrakt:'Kontrakt', implementering:'Implementering', support:'Support', faktura:'Fakturering', budget:'Budget', generelt:'Generelt' };
@@ -1099,8 +1099,15 @@ function financeAskCard(budget, datasets = []) {
     const chat = h('div', { className: 'fin-chat' });
     const draw = () => {
         chat.innerHTML = '';
-        for (const m of _financeChat) chat.appendChild(m.role === 'user' ? h('div', { className: 'as-q' }, m.content)
-            : h('div', { className: 'as-a md', innerHTML: miniMarkdown(m.content) }));
+        _financeChat.forEach((m, i) => {
+            if (m.role === 'user') { chat.appendChild(h('div', { className: 'as-q' }, m.content)); return; }
+            chat.appendChild(h('div', { className: 'as-a md', innerHTML: miniMarkdown(m.content) }));
+            const q = _financeChat[i - 1]?.content || '';
+            if (!m.content.startsWith('Fejl:')) chat.appendChild(h('div', { className: 'text-right -mt-1 mb-2' }, h('button', { className: 'text-xs text-blue-600 hover:underline', onClick: () => openCfoComposer({
+                title: q.slice(0, 120) || 'Spørgsmål om økonomien',
+                intro: `Jeg har spurgt AI om: "${q}"\nKort svar: ${m.content.split('\n').find(l => l.trim()) || ''}`,
+                questions: ['Er du enig i tallene og forudsætningerne?', 'Er der noget, AI har overset, eller som du vil tilføje?'] }) }, 'Send til CFO…')));
+        });
     };
     const input = h('textarea', { rows: '2', className: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm',
         placeholder: 'Fx: Hvor mange skal vi afskedige, for at Settl-investeringen går i nul i 2027?', ...(ready ? {} : { disabled: '' }) });
@@ -1134,6 +1141,65 @@ function financeAskCard(budget, datasets = []) {
         input, h('div', { className: 'flex justify-between items-center mt-2' }, h('span', { className: 'text-xs text-gray-400' }, '⌘/Ctrl + Enter sender'), btn));
     draw();
     return card;
+}
+
+// Send observationer og spørgsmål til CFO'en: CEO'en vælger punkter, retter teksten og klikker selv Send
+async function openCfoComposer({ title, intro, points = [], questions = [] }) {
+    let cfo = {};
+    try { cfo = await api.getFinanceCfo(); } catch (e) { /* vises herunder */ }
+    if (!cfo.name) { showModal('Send til CFO', h('p', { className: 'text-sm text-gray-600' }, 'Vælg først, hvem der er CFO, under Opgaver.')); return; }
+    const first = cfo.name.split(' ')[0];
+    const pBoxes = points.map(p => ({ ...p, cb: h('input', { type: 'checkbox', ...(p.checked !== false ? { checked: '' } : {}) }) }));
+    const qBoxes = questions.map(q => ({ text: q, cb: h('input', { type: 'checkbox', checked: '' }) }));
+    const withLink = h('input', { type: 'checkbox', checked: '' });
+    const ta = h('textarea', { rows: '12', className: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono' });
+    let edited = false;
+    ta.addEventListener('input', () => { edited = true; });
+    const selP = () => pBoxes.filter(p => p.cb.checked), selQ = () => qBoxes.filter(q => q.cb.checked);
+    const build = () => {
+        const ps = selP(), qs = selQ();
+        let t = `Hej ${first}\n${intro}`;
+        if (ps.length) t += `\n\nDet har jeg bidt mærke i:\n` + ps.map(p => `• ${p.label}${p.detail ? `: ${p.detail}` : ''}`).join('\n');
+        if (qs.length) t += `\n\nMine spørgsmål:\n` + qs.map((q, i) => `${i + 1}. ${q.text}`).join('\n');
+        return t;
+    };
+    const redraw = () => { if (!edited) ta.value = build(); };
+    [...pBoxes, ...qBoxes].forEach(x => x.cb.addEventListener('change', redraw));
+    const reset = h('button', { className: 'text-xs text-blue-600 hover:underline', onClick: () => { edited = false; redraw(); } }, 'Lav teksten forfra ud fra valgene');
+    const msg = h('div', { className: 'text-sm' });
+    const payload = (send) => ({ title, text: ta.value, send, with_link: withLink.checked,
+        facts: selP().map(p => `${p.label}${p.detail ? `: ${p.detail}` : ''}`), questions: selQ().map(q => q.text) });
+    const sendBtn = h('button', { className: 'act-btn primary', ...(cfo.slack ? {} : { disabled: '', title: 'Slack er ikke sat op, eller CFO mangler e-mail' }) }, `Send i Slack til ${first}`);
+    const copyBtn = h('button', { className: 'act-btn' }, 'Kopiér i stedet');
+    sendBtn.addEventListener('click', async () => {
+        if (!confirm(`Send beskeden i Slack til ${cfo.name} nu?`)) return;
+        sendBtn.disabled = copyBtn.disabled = true; msg.className = 'text-sm text-gray-600'; msg.textContent = 'Sender…';
+        try {
+            const r = await api.sendFinanceCfo(payload(true));
+            msg.className = 'text-sm text-green-700';
+            msg.innerHTML = ''; msg.append(`Sendt i Slack til ${r.name}. `, r.round_id ? h('a', { href: `#/reports/${r.round_id}`, className: 'underline', onClick: closeModal }, 'Se svarene her, når de kommer') : '');
+        } catch (e) { msg.className = 'text-sm text-red-600'; msg.textContent = e.message; sendBtn.disabled = !cfo.slack; copyBtn.disabled = false; }
+    });
+    copyBtn.addEventListener('click', async () => {
+        sendBtn.disabled = copyBtn.disabled = true;
+        try {
+            const r = await api.sendFinanceCfo(payload(false));
+            await navigator.clipboard.writeText(r.text);
+            msg.className = 'text-sm text-green-700'; msg.textContent = 'Kopieret. Intet er sendt; indsæt selv beskeden, hvor du vil.';
+        } catch (e) { msg.className = 'text-sm text-red-600'; msg.textContent = e.message; copyBtn.disabled = false; sendBtn.disabled = !cfo.slack; }
+    });
+    const list = (label, items, render) => items.length ? h('div', { className: 'mb-3' }, h('div', { className: 'text-sm font-semibold text-gray-900 mb-1' }, label),
+        ...items.map(x => h('label', { className: 'flex gap-2 items-start text-sm text-gray-700 py-0.5' }, x.cb, h('span', {}, render(x))))) : null;
+    ta.value = build();
+    showModal(`Send til ${cfo.name} (CFO)`, h('div', {},
+        list('Fokuspunkter', pBoxes, p => h('span', {}, h('b', {}, p.label), p.detail ? ` – ${p.detail}` : '')),
+        list('Spørgsmål', qBoxes, q => q.text),
+        h('div', { className: 'flex items-center justify-between mb-1 mt-2' }, h('div', { className: 'text-sm font-semibold text-gray-900' }, 'Beskeden (ret frit)'), reset),
+        ta,
+        h('label', { className: 'flex gap-2 items-center text-sm text-gray-700 mt-2' }, withLink, `Tilføj link, så ${first} kan svare på spørgsmålene i appen (svarene samles under Indrapportering)`),
+        h('div', { className: 'flex gap-2 items-center mt-3' }, sendBtn, copyBtn),
+        h('div', { className: 'text-xs text-gray-400 mt-2' }, 'Intet sendes, før du klikker Send og bekræfter.'),
+        msg), 'max-w-2xl');
 }
 
 async function renderFinanceDetail(container, id) {
@@ -1178,7 +1244,13 @@ async function renderFinanceDetail(container, id) {
         if ((an.questions_for_cfo || []).length) ai.append(h('div', {},
             h('div', { className: 'text-sm font-semibold text-gray-900 mb-1' }, 'Spørgsmål til CFO'),
             h('ul', { className: 'list-disc pl-5 text-sm text-gray-700 space-y-1' }, ...an.questions_for_cfo.map(q => h('li', {}, q)))));
-        if (d.analyzed_at) ai.append(h('div', { className: 'text-xs text-gray-400 mt-3' }, `Analyseret ${formatDate(d.analyzed_at)}`));
+        ai.append(h('div', { className: 'flex items-center justify-between gap-3 mt-3' },
+            d.analyzed_at ? h('div', { className: 'text-xs text-gray-400' }, `Analyseret ${formatDate(d.analyzed_at)}`) : h('span'),
+            h('button', { className: 'act-btn', onClick: () => openCfoComposer({
+                title: `Saldobalance ${monthLabel(d.month)}`,
+                intro: `Jeg har kigget på saldobalancen for ${monthLabel(d.month)} mod budget. ${an.summary || ''}`.trim(),
+                points: (an.focus || []).map(f => ({ label: f.title, detail: f.detail, checked: f.severity !== 'info' })),
+                questions: an.questions_for_cfo || [] }) }, 'Send til CFO…')));
     };
     drawAi(d.analysis);
     container.appendChild(ai);

@@ -160,6 +160,17 @@ function h(tag, attrs = {}, ...children) {
     return el;
 }
 
+// Felt til ansvarlig med forslag. Browseren filtrerer forslagene efter feltets indhold, så værdien
+// gemmes midlertidigt som pladsholder ved klik; dermed vises alle roller. Vælges intet, beholdes den gamle værdi.
+function ownerInput(value, listId) {
+    const el = h('input', { name: 'owner', value, list: listId, autocomplete: 'off', className: 'w-full border border-gray-300 rounded-lg px-3 py-2' });
+    let kept = value;
+    el.addEventListener('focus', () => { kept = el.value; el.placeholder = kept; el.value = ''; });
+    el.addEventListener('blur', () => { if (!el.value.trim()) el.value = kept; el.placeholder = ''; });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' && !el.value.trim()) el.value = kept; });
+    return el;
+}
+
 function showModal(title, contentEl, widthClass) {
     const overlay = document.getElementById('modal-overlay');
     const modal = document.getElementById('modal-content');
@@ -4901,7 +4912,7 @@ async function renderMeetingDetail(container, id) {
             formField('Hvad *', 'title', defaults.title || '', 'text', true),
             h('div', { className: 'grid grid-cols-2 gap-3' },
                 h('div', {}, h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Ansvarlig'),
-                    h('input', { name: 'owner', value: defaults.owner || AREA_ROLE[m.area] || '', list: 'owner-options', className: 'w-full border border-gray-300 rounded-lg px-3 py-2' }),
+                    ownerInput(defaults.owner || AREA_ROLE[m.area] || '', 'owner-options'),
                     h('datalist', { id: 'owner-options' }, ...['CEO', 'CCO', 'COO', 'CFO'].map(r => h('option', { value: r })))),
                 formField('Frist', 'due_date', defaults.due_date || addDaysIso(14), 'date')),
             h('div', {}, h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Knyt til mål'),
@@ -6151,7 +6162,7 @@ function showTaskEditForm(existing, cfg, users) {
         formField('Opgave *', 'title', a.title || '', 'text', true),
         h('div', { className: 'grid grid-cols-3 gap-3' },
             h('div', {}, h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Ansvarlig'),
-                h('input', { name: 'owner', value: a.owner || '', list: 'task-owner-options', className: 'w-full border border-gray-300 rounded-lg px-3 py-2' }),
+                ownerInput(a.owner || '', 'task-owner-options'),
                 h('datalist', { id: 'task-owner-options' }, ...owners.map(o => h('option', { value: o })))),
             formField('Frist', 'due_date', (a.due_date || '').slice(0, 10), 'date'),
             h('div', {}, h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Område'),

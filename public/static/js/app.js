@@ -6056,11 +6056,13 @@ function qualityBadge(g) {
 
 // ─── Opgaver: alt CEO'en skal følge op på (fra møder eller bare opgaver som lønsamtaler) ───
 const OWNER_OPTIONS = ['CEO', 'CCO', 'COO', 'CFO'];
+let _roleUsers = {}; // rolle → bruger-id fra Opgaver (hvem er CCO, COO, CFO)
 async function renderTodo(container) {
     container.innerHTML = '<div class="text-gray-400">Indlæser...</div>';
     const [acts, cfg, users, fu] = await Promise.all([api.getActions({ kind: 'aktion' }), api.getReportConfig().catch(() => ({})),
         api.getUsers().catch(() => []), api.getFollowupSettings().catch(() => null)]);
     const signals = fu?.signals || {};
+    _roleUsers = { CEO: fu?.ceo_user_id, ...(fu?.role_users || {}) };
     container.innerHTML = '';
     container.className = 'ml-64 p-8 fade-in';
     const filter = sessionStorage.getItem('todoFilter') || 'open';
@@ -6145,7 +6147,10 @@ const RECURRENCE_LABELS = { maaned: 'Hver måned', kvartal: 'Hvert kvartal', hal
 
 function showTaskEditForm(existing, cfg, users) {
     const a = existing || { area: 'tvaers', owner: 'CEO', due_date: addDaysIso(14), checklist: [] };
-    const owners = [...OWNER_OPTIONS, ...users.filter(u => !u.deleted_at).map(u => u.name)];
+    // Hver person én gang: har personen en rolle, vises rollen med navnet ved siden af
+    const roleOf = Object.fromEntries(Object.entries(_roleUsers).filter(([, id]) => id).map(([r, id]) => [String(id), r]));
+    const owners = [...OWNER_OPTIONS.map(r => ({ value: r, label: users.find(u => String(u.id) === String(_roleUsers[r]))?.name || '' })),
+        ...users.filter(u => !u.deleted_at && !roleOf[String(u.id)]).map(u => ({ value: u.name, label: '' }))];
     const clText = h('textarea', { name: 'checklist', rows: '5', className: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm', placeholder: 'Én linje pr. punkt, fx én pr. medarbejder' },
         (a.checklist || []).map(c => c.text).join('\n'));
     const form = h('form', { className: 'space-y-4', onSubmit: async (e) => {
@@ -6163,7 +6168,7 @@ function showTaskEditForm(existing, cfg, users) {
         h('div', { className: 'grid grid-cols-3 gap-3' },
             h('div', {}, h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Ansvarlig'),
                 ownerInput(a.owner || '', 'task-owner-options'),
-                h('datalist', { id: 'task-owner-options' }, ...owners.map(o => h('option', { value: o })))),
+                h('datalist', { id: 'task-owner-options' }, ...owners.map(o => h('option', { value: o.value, ...(o.label ? { label: o.label } : {}) }, o.label || o.value)))),
             formField('Frist', 'due_date', (a.due_date || '').slice(0, 10), 'date'),
             h('div', {}, h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Område'),
                 h('select', { name: 'area', className: 'w-full border border-gray-300 rounded-lg px-3 py-2' },

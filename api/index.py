@@ -4115,7 +4115,9 @@ class handler(BaseHTTPRequestHandler):
                                   WHERE respondent_user_id = %s AND area = %s AND status = 'open' AND sent_at IS NULL AND message IS NOT NULL
                                   ORDER BY created_at DESC LIMIT 1""", (cfg["role_users"].get(r), self.ROLE_AREA[r])).fetchone())}
                        for r in ("CCO", "COO", "CFO")}
-            self._json_response({**cfg, "summary": summary, "signals": {t["id"]: t["signals"] for t in tf},
+            # CEO'en er den bruger, der logger ind (bruges til at vise CEO og navnet som én person)
+            ceo = db.execute("SELECT id FROM users WHERE LOWER(email) = %s", (LOGIN_USERNAME,)).fetchone()
+            self._json_response({**cfg, "ceo_user_id": ceo["id"] if ceo else None, "summary": summary, "signals": {t["id"]: t["signals"] for t in tf},
                                  "slack": bool(os.environ.get("SLACK_BOT_TOKEN")),
                                  "ai": bool(os.environ.get("ANTHROPIC_API_KEY"))})
         elif path == "/api/ceo/followup" and method == "POST":

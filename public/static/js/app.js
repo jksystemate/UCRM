@@ -928,7 +928,8 @@ const fileToBase64 = file => new Promise((res, rej) => {
 let _finReopenData = false; // genåbn "Nye data" efter en indlæsning, så flere filer kan indlæses i træk
 async function renderFinance(container) {
     container.innerHTML = '<div class="text-gray-400">Indlæser...</div>';
-    const [budget, balances, datasets, pbix] = await Promise.all([api.getFinanceBudget(), api.getFinanceBalances(), api.getFinanceDatasets(), api.getPbix()]);
+    const [budget, balances, datasets, pbix, rounds] = await Promise.all([api.getFinanceBudget(), api.getFinanceBalances(), api.getFinanceDatasets(), api.getPbix(),
+        api.getReportRounds({ area: 'oekonomi' }).catch(() => [])]);
     container.innerHTML = '';
     container.className = 'ml-64 p-8 fade-in';
     const openData = () => showModal('Nye data', financeDataPanel(budget, datasets, pbix), 'max-w-3xl');
@@ -959,7 +960,27 @@ async function renderFinance(container) {
         h('span', { className: 'text-sm text-gray-500' }, `${b.filename || ''} · ${b.lines} konti`),
         h('span', { className: `ml-auto text-xs font-semibold ${b.analyzed_at ? 'text-green-700' : 'text-gray-400'}` }, b.analyzed_at ? 'Analyseret' : 'Ikke analyseret'), h('span', { className: 'text-gray-300' }, '→')));
     container.appendChild(list);
+    const cfoCard = financeCfoCard(rounds);
+    if (cfoCard) container.appendChild(cfoCard);
     if (_finReopenData) { _finReopenData = false; openData(); }
+}
+
+// Spørgsmål sendt til CFO'en og status på svarene
+function financeCfoCard(rounds) {
+    const rs = rounds.filter(r => !r.practice && !r.followup_of && r.status !== 'draft').slice(0, 8);
+    if (!rs.length) return null;
+    const card = h('div', { className: 'bg-white rounded-xl shadow-sm border border-gray-200 mt-4' },
+        h('div', { className: 'px-5 py-3 border-b border-gray-100 font-semibold text-gray-900' }, 'Spørgsmål til CFO og svar'));
+    for (const r of rs) {
+        const done = r.status !== 'open';
+        const [txt, cls] = done ? [r.reviewed_at ? `Svar modtaget ${formatDate(r.submitted_at)}` : `Nyt svar ${formatDate(r.submitted_at)}`, 'text-green-700']
+            : r.items_answered ? ['Har skrevet svar, men ikke trykket Indsend', 'text-yellow-700'] : ['Afventer svar', 'text-gray-400'];
+        card.appendChild(h('a', { href: `#/reports/${r.id}`, className: 'flex items-center gap-3 px-5 py-3 border-b border-gray-100 last:border-0 hover:bg-gray-50' },
+            h('b', { className: 'text-gray-900' }, r.first_title || 'Indrapportering'),
+            h('span', { className: 'text-sm text-gray-500' }, `${r.respondent_name || ''} · ${r.sent_at ? `sendt ${formatDate(r.sent_at)}` : 'ikke sendt fra appen'}`),
+            h('span', { className: `ml-auto text-xs font-semibold ${cls}` }, txt), h('span', { className: 'text-gray-300' }, '→')));
+    }
+    return card;
 }
 
 // Popup "Nye data": budget, saldobalance, Power BI-fil og dataudtræk
@@ -1163,6 +1184,8 @@ async function openCfoComposer({ title, intro, points = [], questions = [] }) {
     const pBoxes = points.map(p => ({ ...p, cb: h('input', { type: 'checkbox', ...(p.checked !== false ? { checked: '' } : {}) }) }));
     const qBoxes = questions.map(q => ({ text: q, cb: h('input', { type: 'checkbox', checked: '' }) }));
     const withLink = h('input', { type: 'checkbox', checked: '' });
+    const noLink = h('div', { className: 'text-xs text-yellow-700 mt-1', style: 'display:none' }, `Uden link kan ${first} ikke svare dig i appen, og svar på Slack-beskeden når ikke frem til dig.`);
+    withLink.addEventListener('change', () => { noLink.style.display = withLink.checked ? 'none' : ''; });
     const ta = h('textarea', { rows: '12', className: 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono' });
     let edited = false;
     ta.addEventListener('input', () => { edited = true; });
@@ -1207,7 +1230,7 @@ async function openCfoComposer({ title, intro, points = [], questions = [] }) {
         list('Spørgsmål', qBoxes, q => q.text),
         h('div', { className: 'flex items-center justify-between mb-1 mt-2' }, h('div', { className: 'text-sm font-semibold text-gray-900' }, 'Beskeden (ret frit)'), reset),
         ta,
-        h('label', { className: 'flex gap-2 items-center text-sm text-gray-700 mt-2' }, withLink, `Tilføj link, så ${first} kan svare på spørgsmålene i appen (svarene samles under Indrapportering)`),
+        h('label', { className: 'flex gap-2 items-center text-sm text-gray-700 mt-2' }, withLink, `Tilføj link, så ${first} kan svare på spørgsmålene i appen (du ser svarene nederst på Budget & regnskab)`), noLink,
         h('div', { className: 'flex gap-2 items-center mt-3' }, sendBtn, copyBtn),
         h('div', { className: 'text-xs text-gray-400 mt-2' }, 'Intet sendes, før du klikker Send og bekræfter.'),
         msg), 'max-w-2xl');

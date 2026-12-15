@@ -3265,7 +3265,7 @@ class handler(BaseHTTPRequestHandler):
                 rid_new = r["id"]
                 base = f"https://{self.headers.get('X-Forwarded-Host') or self.headers.get('Host')}"
                 link = f"{base}/r/{r['token']}"
-                text += f"\n\nDu kan svare her: {link}"
+                text += f"\n\nSvar via linket (svar skrevet her i Slack når ikke frem): {link}"
             sent = False
             if body.get("send"):
                 if not os.environ.get("SLACK_BOT_TOKEN") or not u["email"]:
@@ -5226,6 +5226,7 @@ class handler(BaseHTTPRequestHandler):
             rows = [dict(r) for r in db.execute(f"""
                 SELECT rr.id, rr.area, rr.meeting_id, rr.respondent_name, rr.status, rr.due_date, rr.created_at,
                        rr.sent_at, rr.submitted_at, rr.ai_generated_at, rr.token, rr.practice, rr.reviewed_at, rr.followup_of,
+                       (SELECT ri.title FROM report_items ri WHERE ri.round_id = rr.id ORDER BY ri.sort_order, ri.id LIMIT 1) AS first_title,
                        (SELECT COUNT(*) FROM report_items ri WHERE ri.round_id = rr.id) AS items_total,
                        (SELECT COUNT(*) FROM report_items ri WHERE ri.round_id = rr.id AND ri.answer IS NOT NULL) AS items_answered
                 FROM report_rounds rr WHERE 1=1 {where} ORDER BY rr.created_at DESC""", p or None).fetchall()]

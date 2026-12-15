@@ -3777,6 +3777,18 @@ class handler(BaseHTTPRequestHandler):
                 vals = action_vals(body)
                 if not vals.get("title") or not vals.get("area"):
                     self._error(400, "Titel og område mangler"); return True
+                # Dobbeltklik på Gem må ikke give to ens opgaver: samme opgave inden for et minut returnerer den første.
+                # Låsen gør, at to samtidige kald behandles efter hinanden
+                db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("action:" + vals["title"],))
+                dup = db.execute("""SELECT id FROM meeting_actions WHERE title = %s AND area = %s AND status = 'open'
+                                    AND owner IS NOT DISTINCT FROM %s AND due_date IS NOT DISTINCT FROM %s::date
+                                    AND kind = %s AND goal_id IS NOT DISTINCT FROM %s AND company_id IS NOT DISTINCT FROM %s
+                                    AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 minute' ORDER BY id LIMIT 1""",
+                                 (vals["title"], vals["area"], vals.get("owner"), vals.get("due_date"), vals.get("kind") or "aktion",
+                                  vals.get("goal_id"), vals.get("company_id"))).fetchone()
+                if dup:
+                    db.commit()
+                    self._json_response(self._action_rows(db, "AND a.id = %s", (dup["id"],))[0]); return True
                 cols = list(vals.keys())
                 cur = db.execute(f"INSERT INTO meeting_actions ({','.join(cols)}) VALUES ({','.join(['%s'] * len(cols))}) RETURNING id",
                                  [vals[c] for c in cols])

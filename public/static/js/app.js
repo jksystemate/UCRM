@@ -4923,11 +4923,14 @@ async function renderMeetingDetail(container, id) {
         const form = h('form', { className: 'space-y-4', onSubmit: async (e) => {
             e.preventDefault();
             const fd = new FormData(e.target);
-            await api.createAction({
+            const btn = e.target.querySelector('button[type=submit]');
+            if (btn?.disabled) return; // gemmer allerede
+            if (btn) btn.disabled = true;
+            try { await api.createAction({
                 meeting_id: id, area: defaults.area || (m.area === 'tvaers' ? 'tvaers' : m.area), kind: fd.get('kind'),
                 title: fd.get('title'), owner: fd.get('owner') || null, due_date: fd.get('due_date') || null,
                 goal_id: fd.get('goal_id') ? parseInt(fd.get('goal_id')) : null, company_id: defaults.company_id || null,
-            });
+            }); } catch (err) { alert(err.message); if (btn) btn.disabled = false; return; }
             closeModal(); after && after();
         }},
             h('div', { className: 'flex gap-4' }, ...[['aktion', 'Aktion (nogen skal gøre noget)'], ['beslutning', 'Beslutning']].map(([k, v]) =>
@@ -6184,8 +6187,11 @@ function showTaskEditForm(existing, cfg, users) {
             area: fd.get('area'), description: fd.get('description') || null, recurrence: fd.get('recurrence') || null,
             checklist: String(fd.get('checklist') || '').split('\n').map(x => x.trim()).filter(Boolean).map(t => ({ text: t, done: !!prev[t] })) };
         if (data.recurrence && !data.due_date) { alert('En opgave der gentages, skal have en frist. Den næste frist regnes ud fra den.'); return; }
+        const btn = e.target.querySelector('button[type=submit]');
+        if (btn?.disabled) return; // gemmer allerede
+        if (btn) btn.disabled = true;
         try { existing ? await api.updateAction(existing.id, data) : await api.createAction(data); closeModal(); router(); }
-        catch (err) { alert(err.message); }
+        catch (err) { alert(err.message); if (btn) btn.disabled = false; }
     }},
         formField('Opgave *', 'title', a.title || '', 'text', true),
         h('div', { className: 'grid grid-cols-3 gap-3' },

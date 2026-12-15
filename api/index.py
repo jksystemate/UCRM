@@ -4040,14 +4040,14 @@ class handler(BaseHTTPRequestHandler):
                 text, _ = self._claude(system, json.dumps({"leder": first, "rolle": role, "opgaver": [
                     {"titel": t["title"], "frist": t["due_date"], "tjekliste": t["checklist"], "signaler": [x[1] for x in t["signals"]],
                      "seneste": t["last_note"]} for t in tasks]}, ensure_ascii=False), effort="low", max_tokens=800)
-                return f"{text.strip()}\n{link}"
+                return f"{text.strip()}\nSvar via linket (svar skrevet her i Slack når ikke frem): {link}"
             except Exception as e:
                 print(f"followup draft failed: {e}")
         lines = [f"Hej {first}", "Jeg vil gerne høre, hvordan det går med:"]
         for t in tasks[:6]:
             why = ", ".join(x[1] for x in t["signals"] if x[0] in ("kritisk", "vigtig")) or (f"frist {t['due_date']}" if t["due_date"] else "")
             lines.append(f"• {t['title']}" + (f" ({why})" if why else ""))
-        lines.append(f"Meld gerne status her, det tager et minut: {link}")
+        lines.append(f"Meld gerne status via linket, det tager et minut (svar skrevet her i Slack når ikke frem): {link}")
         return "\n".join(lines)
 
     def _role_tasks(self, tf, role, user):
@@ -5240,7 +5240,8 @@ class handler(BaseHTTPRequestHandler):
                        rr.sent_at, rr.submitted_at, rr.ai_generated_at, rr.token, rr.practice, rr.reviewed_at, rr.followup_of,
                        (SELECT ri.title FROM report_items ri WHERE ri.round_id = rr.id ORDER BY ri.sort_order, ri.id LIMIT 1) AS first_title,
                        (SELECT COUNT(*) FROM report_items ri WHERE ri.round_id = rr.id) AS items_total,
-                       (SELECT COUNT(*) FROM report_items ri WHERE ri.round_id = rr.id AND ri.answer IS NOT NULL) AS items_answered
+                       (SELECT COUNT(*) FROM report_items ri WHERE ri.round_id = rr.id AND ri.answer IS NOT NULL) AS items_answered,
+                       (SELECT MAX(ri.answered_at) FROM report_items ri WHERE ri.round_id = rr.id) AS last_answer_at
                 FROM report_rounds rr WHERE 1=1 {where} ORDER BY rr.created_at DESC""", p or None).fetchall()]
             self._json_response(rows)
         elif method == "GET":
@@ -5426,7 +5427,8 @@ class handler(BaseHTTPRequestHandler):
                 self._error(400, "Modtageren har ingen e-mail i Brugere"); return True
             due = f" senest {rnd['due_date']}" if rnd.get("due_date") else ""
             text = body.get("text") or (f"Hej {rnd['respondent_name'].split(' ')[0]} \U0001F44B\nDer er indrapportering til næste opfølgningsmøde{due}. "
-                    f"Det tager ca. 10 minutter, og dine sidste svar er udfyldt på forhånd:\n{body.get('link')}")
+                    f"Det tager ca. 10 minutter, og dine sidste svar er udfyldt på forhånd. "
+                    f"Svar via linket (svar skrevet her i Slack når ikke frem):\n{body.get('link')}")
             try:
                 self._slack_dm(rnd["respondent_email"], text)
             except Exception as e:

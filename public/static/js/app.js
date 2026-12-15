@@ -77,6 +77,8 @@ async function router() {
             await renderTodo(content);
         } else if (parts[0] === 'reports' && parts[1]) {
             await renderReportRound(content, parseInt(parts[1]));
+        } else if (parts[0] === 'reports') {
+            await renderLeaderAnswers(content);
         } else if (parts[0] === 'meetings' && parts[1]) {
             await renderMeetingDetail(content, parseInt(parts[1]));
         } else if (parts[0] === 'meetings') {
@@ -95,6 +97,65 @@ async function router() {
     } catch (err) {
         content.innerHTML = `<div class="bg-red-50 border border-red-200 rounded-lg p-4 text-red-700">Fejl: ${err.message}</div>`;
     }
+    refreshAnswers(); // efter visningen, så et netop åbnet svar tæller som læst
+}
+
+// ─── Svar fra lederne: tæller i menuen, bjælke på alle sider og samlet liste ───
+function sortAnswers(rounds) {
+    const rs = rounds.filter(r => !r.practice && r.status !== 'draft');
+    const done = rs.filter(r => r.status !== 'open').sort((a, b) => String(b.submitted_at).localeCompare(String(a.submitted_at)));
+    const open = rs.filter(r => r.status === 'open');
+    return { fresh: done.filter(r => !r.reviewed_at), read: done.filter(r => r.reviewed_at),
+        started: open.filter(r => r.items_answered), waiting: open.filter(r => !r.items_answered) };
+}
+const answerWho = r => `${r.respondent_name || 'Ukendt'} (${AREA_ROLE[r.area] || ''})`;
+const answerTitle = r => (r.followup_of ? 'Opfølgende spørgsmål' : r.first_title || 'Indrapportering') + (r.items_total > 1 ? ` og ${r.items_total - 1} mere` : '');
+const answerHref = r => `#/reports/${r.followup_of || r.id}`;
+async function refreshAnswers() {
+    const strip = document.getElementById('answer-strip'), badge = document.getElementById('answers-badge');
+    if (!strip || !badge || document.getElementById('login-screen')) return;
+    let s;
+    try { s = sortAnswers(await api.getReportRounds()); } catch (e) { return; }
+    badge.textContent = String(s.fresh.length);
+    badge.classList.toggle('hidden', !s.fresh.length);
+    document.title = (s.fresh.length ? `(${s.fresh.length}) ` : '') + 'SystemateCEO';
+    const onOverview = !getRoute().parts[0], onList = getRoute().path.replace(/\/$/, '') === '/reports';
+    const rows = onList ? [] : [
+        ...s.fresh.map(r => h('a', { href: answerHref(r), className: 'answer-row' },
+            h('b', {}, `${answerWho(r)} har svaret`), h('span', {}, `${answerTitle(r)} · ${formatDate(r.submitted_at)}`), h('span', { className: 'go' }, 'Læs svar →'))),
+        // Skrevet, men ikke indsendt: kun på Overblik, da det ikke kan kvitteres væk
+        ...(onOverview ? s.started.map(r => h('a', { href: answerHref(r), className: 'answer-row draft' },
+            h('b', {}, `${answerWho(r)} har skrevet svar, men ikke trykket Indsend`), h('span', {}, answerTitle(r)), h('span', { className: 'go' }, 'Se indtil nu →'))) : [])];
+    strip.replaceChildren(...rows);
+    strip.classList.toggle('hidden', !rows.length);
+}
+window.addEventListener('focus', () => refreshAnswers());
+setInterval(() => { if (!document.hidden) refreshAnswers(); }, 5 * 60000);
+
+async function renderLeaderAnswers(container) {
+    container.innerHTML = '<div class="text-gray-400">Indlæser...</div>';
+    const s = sortAnswers(await api.getReportRounds());
+    container.innerHTML = '';
+    container.className = 'ml-64 p-8 fade-in';
+    container.appendChild(h('div', { className: 'mb-6' },
+        h('h1', { className: 'text-2xl font-bold text-gray-900' }, 'Svar fra lederne'),
+        h('p', { className: 'text-gray-500 mt-1' }, 'Alt, du har spurgt CCO, COO og CFO om via link. Et svar tæller som nyt, til du har åbnet det. Svar skrevet direkte i Slack kommer ikke med her.')));
+    const section = (label, rs, cls, txt, empty) => {
+        if (!rs.length && !empty) return;
+        const box = h('div', { className: 'bg-white rounded-xl shadow-sm border border-gray-200 mb-4' },
+            h('div', { className: 'px-5 py-3 border-b border-gray-100 font-semibold text-gray-900' }, `${label} (${rs.length})`));
+        if (!rs.length) box.appendChild(h('div', { className: 'px-5 py-4 text-sm text-gray-400' }, empty));
+        for (const r of rs) box.appendChild(h('a', { href: answerHref(r), className: 'flex items-center gap-3 flex-wrap px-5 py-3 border-b border-gray-100 last:border-0 hover:bg-gray-50' },
+            h('span', { className: `area-pill area-${r.area}` }, AREA_ROLE[r.area] || ''),
+            h('b', { className: 'text-gray-900' }, r.respondent_name || 'Ukendt'),
+            h('span', { className: 'text-sm text-gray-500' }, answerTitle(r)),
+            h('span', { className: `ml-auto text-xs font-semibold ${cls}` }, txt(r)), h('span', { className: 'text-gray-300' }, '→')));
+        container.appendChild(box);
+    };
+    section('Nye svar', s.fresh, 'text-green-700', r => `Svarede ${formatDate(r.submitted_at)}`, 'Ingen nye svar.');
+    section('Skrevet, men ikke indsendt', s.started, 'text-yellow-700', r => `Sidst skrevet ${formatDate(r.last_answer_at)}`);
+    section('Afventer svar', s.waiting, 'text-gray-500', r => (r.sent_at ? `Sendt ${formatDate(r.sent_at)}` : 'Ikke sendt fra appen') + (r.due_date ? ` · frist ${formatDate(r.due_date)}` : ''));
+    section('Læste svar', s.read.slice(0, 30), 'text-gray-400', r => `Svarede ${formatDate(r.submitted_at)}`);
 }
 
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); router(); });
